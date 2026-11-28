@@ -369,6 +369,13 @@ function matchRoute(method, pathname) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
+  // منع أرشفة الموقع في محركات البحث
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  if (url.pathname === '/robots.txt') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('User-agent: *\nDisallow: /\n');
+  }
+
   if (url.pathname.startsWith('/api/')) {
     const matched = matchRoute(req.method, url.pathname);
     if (!matched) return send(res, 404, { error: 'المسار مش موجود' });
