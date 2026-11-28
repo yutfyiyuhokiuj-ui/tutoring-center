@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الامتحانات والدرجات · منصّتي</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="text-[#eef1ff]">
+<div id="shell" class="flex min-h-screen"></div>
+<script src="app.js"></script>
+<script>
+/* exams.js — الامتحانات + شاشة رصد الدرجات */
+'use strict';
+
+(async function () {
+  const app = renderShell('exams');
+  try {
+    const groups = await api('/groups');
+    const examId = qs().get('exam');
+
+    if (examId) {
+      // شاشة رصد درجات امتحان واحد
+      const { exam, roster } = await api(`/exams/${examId}/grades`);
+      app.innerHTML = `
+        <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
+          <div>
+            <h1 class="text-2xl font-extrabold">${esc(exam.title)}</h1>
+            <div class="text-sm text-[#8d94b8] mt-1">${esc(exam.date)} — الدرجة الكلية ${exam.max_score}</div>
+          </div>
+          <div class="flex gap-2.5">
+            <a class="btn ghost" href="exams.html"><i class="fa-solid fa-arrow-right ml-1"></i>كل الامتحانات</a>
+            <button class="btn" id="saveGrades"><i class="fa-solid fa-floppy-disk ml-1"></i>حفظ الدرجات</button>
+          </div>
+        </div>
+        <div class="card p-3" id="sheet">
+          ${roster.map(r => `
+            <div class="flex items-center justify-between px-3 py-2.5 border-b border-[#2a3153]/50 last:border-0" data-id="${r.id}">
+              <b class="text-sm">${esc(r.name)}</b>
+              <input type="number" min="0" max="${exam.max_score}" step="0.5" value="${r.score ?? ''}" placeholder="—"
+                     class="w-28 text-center" />
+            </div>`).join('') || emptyState('المجموعة فاضية')}
+        </div>`;
+
+      document.getElementById('saveGrades').onclick = async () => {
+        const records = [...document.querySelectorAll('#sheet [data-id]')]
+          .filter(row => row.querySelector('input').value !== '')
+          .map(row => ({ student_id: Number(row.dataset.id), score: Number(row.querySelector('input').value) }));
+        try {
+          await api(`/exams/${examId}/grades`, { method: 'POST', body: JSON.stringify({ records }) });
+          toast(`اتحفظت درجات ${records.length} طالب ✅`);
+        } catch (err) { toast(err.message, false); }
+      };
+      return;
+    }
+
+    // قائمة الامتحانات
+    const exams = await api('/exams');
+    app.innerHTML = `
+      <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
+        <div><h1 class="text-2xl font-extrabold">الامتحانات والدرجات</h1>
+        <div class="text-sm text-[#8d94b8] mt-1">${exams.length} امتحان مسجل</div></div>
+        <button class="btn" id="addExam"><i class="fa-solid fa-plus ml-1"></i>امتحان جديد</button>
+      </div>
+      <div class="card p-5">
+        ${exams.length ? `<table class="w-full text-sm">
+          <thead><tr class="text-[#8d94b8] text-xs border-b border-[#2a3153]">
+            <th class="text-right py-2">الامتحان</th><th class="text-right">المجموعة</th><th class="text-right">التاريخ</th>
+            <th class="text-right">الدرجة الكلية</th><th class="text-right">رُصدت درجات</th><th class="text-right">المتوسط</th><th></th></tr></thead>
+          <tbody>${exams.map(e => `
+            <tr class="border-b border-[#2a3153]/50 hover:bg-indigo-500/5">
+              <td class="py-2.5 font-bold">${esc(e.title)}</td><td>${esc(e.group_name)}</td>
+              <td class="text-[#8d94b8]">${esc(e.date)}</td><td>${e.max_score}</td><td>${e.graded} طالب</td>
+              <td>${e.avg_score === null ? '—' : `<span class="badge ${e.avg_score >= e.max_score / 2 ? 'green' : 'red'}">${e.avg_score}</span>`}</td>
+              <td><a class="btn ghost sm" href="exams.html?exam=${e.id}">رصد الدرجات</a></td></tr>`).join('')}
+          </tbody></table>` : emptyState('مفيش امتحانات لسه')}
+      </div>`;
+
+    document.getElementById('addExam').onclick = () => {
+      openModal('امتحان جديد', `
+        <form id="eForm" class="grid gap-3">
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">عنوان الامتحان<input name="title" required placeholder="امتحان شهر 12" /></label>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">المجموعة
+            <select name="group_id">${groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select></label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">التاريخ<input name="date" type="date" value="${todayISO()}" required /></label>
+            <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">الدرجة الكلية<input name="max_score" type="number" value="100" min="1" /></label>
+          </div>
+          <div class="flex gap-2.5 mt-1"><button class="btn" type="submit">إنشاء</button>
+          <button class="btn ghost" type="button" onclick="closeModal()">إلغاء</button></div>
+        </form>`);
+      bindForm('eForm', async body => {
+        const created = await api('/exams', { method: 'POST', body: JSON.stringify(body) });
+        closeModal();
+        toast('اتعمل الامتحان ✅');
+        location.href = 'exams.html?exam=' + created.id;
+      });
+    };
+  } catch (e) {
+    app.innerHTML = `<div class="text-center text-[#f87171] py-10">حصل خطأ: ${esc(e.message)}</div>`;
+  }
+})();
+
+</script>
+</body>
+</html>
