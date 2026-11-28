@@ -9,6 +9,7 @@ const NAV = [
   { page: 'fees',       href: 'fees.html',       label: 'المصاريف والتحصيل',  icon: 'fa-money-bill-wave' },
   { page: 'exams',      href: 'exams.html',      label: 'الامتحانات والدرجات', icon: 'fa-award' },
   { page: 'teachers',   href: 'teachers.html',   label: 'المدرسين',           icon: 'fa-chalkboard-user' },
+  { page: 'settings',   href: 'settings.html',   label: 'الإعدادات',          icon: 'fa-gear' },
 ];
 
 function renderShell(activePage) {
@@ -17,10 +18,10 @@ function renderShell(activePage) {
     <aside class="w-60 shrink-0 sticky top-0 h-screen flex flex-col gap-6 p-5 border-l border-[#2a3153] bg-gradient-to-b from-[#171b32] to-[#12162a]">
       <div class="flex items-center gap-3">
         <div class="w-11 h-11 grid place-items-center rounded-xl text-xl font-extrabold text-white shadow-lg shadow-indigo-500/30"
-             style="background:linear-gradient(135deg,#6c8cff,#8f6cff)">م</div>
+             style="background:linear-gradient(135deg,#6c8cff,#8f6cff)" id="brand-logo">م</div>
         <div>
-          <div class="font-extrabold text-lg">منصّتي</div>
-          <div class="text-xs text-[#8d94b8]">إدارة السنتر والدروس</div>
+          <div class="font-extrabold text-lg" id="brand-name">منصّتي</div>
+          <div class="text-xs text-[#8d94b8]" id="brand-tagline">إدارة السنتر والدروس</div>
         </div>
       </div>
       <nav class="flex flex-col gap-1">
@@ -41,7 +42,7 @@ function renderShell(activePage) {
         <div class="text-center text-xs text-[#8d94b8]">نسخة 1.0 — Node + SQLite</div>
       </div>
     </aside>
-    <main class="flex-1 p-8 max-w-[1240px] w-full" id="app">
+    <main class="flex-1 p-8 w-full min-w-0" id="app">
       <div class="text-[#8d94b8] text-center py-10">جاري التحميل…</div>
     </main>
 
@@ -69,6 +70,12 @@ function renderShell(activePage) {
       const btn = document.getElementById('logout-btn');
       if (btn) btn.style.display = 'none';
     }
+  }).catch(() => {});
+
+  // اسم المنصة ووصفها من الإعدادات (يتغيروا من صفحة الإعدادات)
+  fetch('/api/settings').then(r => r.json()).then(st => {
+    if (!st || !st.platform_name) return;
+    applyBranding(st);
   }).catch(() => {});
 
   return document.getElementById('app');
@@ -100,6 +107,20 @@ function openModal(title, html) {
   document.getElementById('modal').hidden = false;
 }
 function closeModal() { document.getElementById('modal').hidden = true; }
+
+// تحديث اسم المنصة ووصفها في الشل وعنوان الصفحة
+function applyBranding(st) {
+  if (!st || !st.platform_name) return;
+  const name = String(st.platform_name);
+  const brand = document.getElementById('brand-name');
+  if (brand) brand.textContent = name;
+  const tag = document.getElementById('brand-tagline');
+  if (tag && st.platform_tagline) tag.textContent = String(st.platform_tagline);
+  const logo = document.getElementById('brand-logo');
+  if (logo && name.trim()) logo.textContent = name.trim().charAt(0);
+  if (document.title.includes('·')) document.title = document.title.replace(/·.*$/, '· ' + name);
+  else if (document.title.includes('منصّتي')) document.title = document.title.replace('منصّتي', name);
+}
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
