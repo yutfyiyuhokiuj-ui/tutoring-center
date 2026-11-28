@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="تسجيل الدخول لنظام إدارة السنتر منصّتي.">
+<title>تسجيل الدخول · منصّتي</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="text-[#eef1ff] grid place-items-center min-h-screen p-4">
+  <div class="w-full max-w-sm">
+    <div class="flex flex-col items-center gap-3 mb-6">
+      <div class="w-14 h-14 grid place-items-center rounded-2xl text-2xl font-extrabold text-white shadow-lg shadow-indigo-500/30"
+           style="background:linear-gradient(135deg,#6c8cff,#8f6cff)">م</div>
+      <div class="text-center">
+        <div class="font-extrabold text-2xl">منصّتي</div>
+        <div class="text-sm text-[#8d94b8] mt-1">سجل الدخول عشان تكمل لنظام إدارة السنتر</div>
+      </div>
+    </div>
+
+    <form id="login-form" class="card p-6 flex flex-col gap-4">
+      <label class="flex flex-col gap-1.5 text-sm font-semibold">
+        اسم المستخدم
+        <div class="relative">
+          <i class="fa-solid fa-user absolute right-3 top-1/2 -translate-y-1/2 text-[#8d94b8] text-sm"></i>
+          <input name="username" required autocomplete="username" autofocus
+                 class="w-full pr-9" placeholder="admin">
+        </div>
+      </label>
+      <label class="flex flex-col gap-1.5 text-sm font-semibold">
+        كلمة السر
+        <div class="relative">
+          <i class="fa-solid fa-lock absolute right-3 top-1/2 -translate-y-1/2 text-[#8d94b8] text-sm"></i>
+          <input name="password" type="password" required autocomplete="current-password"
+                 class="w-full pr-9" placeholder="••••••••">
+        </div>
+      </label>
+      <div id="err" class="text-[#f87171] text-sm font-bold text-center" hidden></div>
+      <button class="btn w-full py-2.5" id="submit-btn" type="submit">
+        <i class="fa-solid fa-right-to-bracket ml-1"></i>دخول
+      </button>
+    </form>
+    <div class="text-center text-xs text-[#8d94b8] mt-4">نسخة 1.0 — Node + SQLite</div>
+  </div>
+
+<script>
+'use strict';
+const form = document.getElementById('login-form');
+const btn = document.getElementById('submit-btn');
+const err = document.getElementById('err');
+
+form.onsubmit = async e => {
+  e.preventDefault();
+  err.hidden = true;
+  btn.disabled = true;
+  btn.textContent = 'جاري الدخول…';
+  const body = Object.fromEntries(new FormData(form).entries());
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'حصل خطأ');
+    location.href = '/index.html';
+  } catch (e2) {
+    err.textContent = e2.message;
+    err.hidden = false;
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-right-to-bracket ml-1"></i>دخول';
+  }
+};
+</script>
+</body>
+</html>
