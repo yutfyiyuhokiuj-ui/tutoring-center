@@ -33,7 +33,13 @@ function renderShell(activePage) {
             <i class="fa-solid ${n.icon} w-5 text-center"></i>${n.label}
           </a>`).join('')}
       </nav>
-      <div class="mt-auto text-center text-xs text-[#8d94b8]">نسخة 1.0 — Node + SQLite</div>
+      <div class="mt-auto flex flex-col gap-2">
+        <button id="logout-btn"
+                class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-semibold text-sm text-[#8d94b8] hover:text-white hover:bg-[#20263f] transition">
+          <i class="fa-solid fa-right-from-bracket w-5 text-center"></i>تسجيل الخروج
+        </button>
+        <div class="text-center text-xs text-[#8d94b8]">نسخة 1.0 — Node + SQLite</div>
+      </div>
     </aside>
     <main class="flex-1 p-8 max-w-[1240px] w-full" id="app">
       <div class="text-[#8d94b8] text-center py-10">جاري التحميل…</div>
@@ -53,12 +59,20 @@ function renderShell(activePage) {
   const modal = document.getElementById('modal');
   document.getElementById('modal-close').onclick = () => (modal.hidden = true);
   modal.onclick = e => { if (e.target === modal) modal.hidden = true; };
+  document.getElementById('logout-btn').onclick = async () => {
+    try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) { /* نكمل للخروج على أي حال */ }
+    location.href = '/login.html';
+  };
   return document.getElementById('app');
 }
 
 /* ---------- أدوات مساعدة ---------- */
 async function api(path, options = {}) {
   const res = await fetch('/api' + path, { headers: { 'Content-Type': 'application/json' }, ...options });
+  if (res.status === 401) {
+    location.href = '/login.html';
+    throw new Error('انتهت الجلسة، سجل الدخول من جديد');
+  }
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'حصل خطأ');
   return data;
