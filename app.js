@@ -63,6 +63,14 @@ function renderShell(activePage) {
     try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) { /* نكمل للخروج على أي حال */ }
     location.href = '/login.html';
   };
+  // لو تسجيل الدخول متعطّل على النسخة الأونلاين، نخفي زرار الخروج
+  fetch('/api/auth/me').then(r => r.json()).then(d => {
+    if (d && d.login_required === false) {
+      const btn = document.getElementById('logout-btn');
+      if (btn) btn.style.display = 'none';
+    }
+  }).catch(() => {});
+
   return document.getElementById('app');
 }
 
