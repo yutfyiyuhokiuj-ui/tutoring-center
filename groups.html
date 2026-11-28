@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>المجموعات · منصّتي</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="text-[#eef1ff]">
+<div id="shell" class="flex min-h-screen"></div>
+<script src="app.js"></script>
+<script>
+/* groups.js — بطاقات المجموعات */
+'use strict';
+
+(async function () {
+  const app = renderShell('groups');
+  try {
+    async function load() {
+      const groups = await api('/groups');
+      document.getElementById('grid').innerHTML = groups.map(g => `
+        <div class="card p-5">
+          <h4 class="font-extrabold text-base">${esc(g.name)}</h4>
+          <div class="grid gap-1.5 text-[13px] text-[#8d94b8] my-3">
+            <span><i class="fa-solid fa-chalkboard-user w-5 text-indigo-400"></i>${esc(g.teacher)}</span>
+            <span><i class="fa-solid fa-book w-5 text-violet-400"></i>${esc(g.subject)} — ${esc(g.grade_level)}</span>
+            <span><i class="fa-solid fa-calendar-days w-5 text-emerald-400"></i>${esc(g.days)} • ${esc(g.time)}</span>
+            <span><i class="fa-solid fa-money-bill w-5 text-amber-400"></i>${fmtMoney(g.monthly_fee)} / شهر</span>
+          </div>
+          <div class="meter"><div style="width:${Math.min(g.fill_pct || 0, 100)}%"></div></div>
+          <div class="flex justify-between text-xs text-[#8d94b8] mt-1.5">
+            <span>${g.enrolled} طالب</span><span>${g.fill_pct || 0}% من السعة</span>
+          </div>
+        </div>`).join('');
+      document.getElementById('count').textContent = `${groups.length} مجموعة شغالة`;
+    }
+
+    app.innerHTML = `
+      <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
+        <div><h1 class="text-2xl font-extrabold">المجموعات</h1><div class="text-sm text-[#8d94b8] mt-1" id="count"></div></div>
+        <button class="btn" id="addGroup"><i class="fa-solid fa-plus ml-1"></i>مجموعة جديدة</button>
+      </div>
+      <div class="grid gap-4" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))" id="grid"></div>`;
+
+    document.getElementById('addGroup').onclick = () => {
+      openModal('مجموعة جديدة', `
+        <form id="gForm" class="grid gap-3">
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">اسم المجموعة<input name="name" required placeholder="مثال: مجموعة الفيزياء - ٣ ثانوي" /></label>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">المادة<input name="subject" required /></label>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">المدرس<input name="teacher" required /></label>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">المرحلة<input name="grade_level" placeholder="الصف الثالث الثانوي" /></label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">الأيام<input name="days" placeholder="السبت والثلاثاء" /></label>
+            <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">الوقت<input name="time" placeholder="5:00 م" /></label>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">المصاريف الشهرية<input name="monthly_fee" type="number" min="0" /></label>
+            <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">السعة<input name="capacity" type="number" min="1" value="30" /></label>
+          </div>
+          <div class="flex gap-2.5 mt-1"><button class="btn" type="submit">حفظ</button>
+          <button class="btn ghost" type="button" onclick="closeModal()">إلغاء</button></div>
+        </form>`);
+      bindForm('gForm', async body => {
+        await api('/groups', { method: 'POST', body: JSON.stringify(body) });
+        closeModal();
+        toast('تمت إضافة المجموعة ✅');
+        load();
+      });
+    };
+
+    await load();
+  } catch (e) {
+    app.innerHTML = `<div class="text-center text-[#f87171] py-10">حصل خطأ: ${esc(e.message)}</div>`;
+  }
+})();
+
+</script>
+</body>
+</html>
