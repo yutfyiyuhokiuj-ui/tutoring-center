@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>المصاريف والتحصيل · منصّتي</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="text-[#eef1ff]">
+<div id="shell" class="flex min-h-screen"></div>
+<script src="app.js"></script>
+<script>
+/* fees.js — المدفوعات والتحصيل الشهري */
+'use strict';
+
+(async function () {
+  const app = renderShell('fees');
+  try {
+    const month = qs().get('month') || thisMonth();
+    const [data, students] = await Promise.all([api(`/payments?month=${month}`), api('/students')]);
+    const total = data.rows.reduce((a, p) => a + p.amount, 0);
+
+    app.innerHTML = `
+      <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
+        <div>
+          <h1 class="text-2xl font-extrabold">المصاريف والتحصيل</h1>
+          <div class="text-sm text-[#8d94b8] mt-1">إجمالي ${esc(month)}: <b class="text-emerald-400">${fmtMoney(total)}</b></div>
+        </div>
+        <div class="flex gap-2.5 items-center">
+          <select id="mSel">${data.months.map(m => `<option ${m === month ? 'selected' : ''}>${m}</option>`).join('')}</select>
+          <button class="btn" id="payBtn"><i class="fa-solid fa-plus ml-1"></i>تسجيل دفعة</button>
+        </div>
+      </div>
+      <div class="card p-5">
+        ${data.rows.length ? `<table class="w-full text-sm">
+          <thead><tr class="text-[#8d94b8] text-xs border-b border-[#2a3153]">
+            <th class="text-right py-2">الطالب</th><th class="text-right">المجموعة</th><th class="text-right">المبلغ</th>
+            <th class="text-right">الشهر</th><th class="text-right">الطريقة</th><th class="text-right">تاريخ الدفع</th><th class="text-right">ملاحظات</th></tr></thead>
+          <tbody>${data.rows.map(p => `
+            <tr class="border-b border-[#2a3153]/50 hover:bg-indigo-500/5">
+              <td class="py-2.5 font-bold">${esc(p.student)}</td><td>${esc(p.group_name || '—')}</td>
+              <td class="text-emerald-400 font-semibold">${fmtMoney(p.amount)}</td><td>${esc(p.month)}</td>
+              <td><span class="badge blue">${esc(p.method)}</span></td>
+              <td class="text-[#8d94b8]">${esc(p.paid_at)}</td><td class="text-[#8d94b8]">${esc(p.notes || '')}</td></tr>`).join('')}
+          </tbody></table>` : emptyState('مفيش مدفوعات في الشهر ده')}
+      </div>`;
+
+    document.getElementById('mSel').onchange = e => (location.search = '?month=' + e.target.value);
+
+    document.getElementById('payBtn').onclick = () => {
+      openModal('تسجيل دفعة جديدة', `
+        <form id="pForm" class="grid gap-3">
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">الطالب
+            <select name="student_id" required>${students.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">المبلغ<input name="amount" type="number" min="1" required /></label>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">عن شهر<input name="month" type="month" value="${thisMonth()}" required /></label>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">طريقة الدفع
+            <select name="method"><option>كاش</option><option>فودافون كاش</option><option>انستاباي</option><option>تحويل بنكي</option></select></label>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">ملاحظات<input name="notes" /></label>
+          <div class="flex gap-2.5 mt-1"><button class="btn" type="submit">حفظ الدفعة</button>
+          <button class="btn ghost" type="button" onclick="closeModal()">إلغاء</button></div>
+        </form>`);
+      bindForm('pForm', async body => {
+        await api('/payments', { method: 'POST', body: JSON.stringify(body) });
+        closeModal();
+        toast('اتسجلت الدفعة ✅');
+        location.reload();
+      });
+    };
+  } catch (e) {
+    app.innerHTML = `<div class="text-center text-[#f87171] py-10">حصل خطأ: ${esc(e.message)}</div>`;
+  }
+})();
+
+</script>
+</body>
+</html>
