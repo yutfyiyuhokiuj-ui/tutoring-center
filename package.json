@@ -1,0 +1,13 @@
+{
+  "name": "tutoring-center",
+  "version": "1.0.0",
+  "description": "نظام إدارة سنتر دروس خصوصية: طلاب، مجموعات، حضور، مصاريف، درجات، وتقارير أولياء الأمور",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "license": "MIT"
+}
