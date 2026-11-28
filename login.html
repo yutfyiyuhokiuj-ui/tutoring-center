@@ -14,10 +14,10 @@
   <div class="w-full max-w-sm">
     <div class="flex flex-col items-center gap-3 mb-6">
       <div class="w-14 h-14 grid place-items-center rounded-2xl text-2xl font-extrabold text-white shadow-lg shadow-indigo-500/30"
-           style="background:linear-gradient(135deg,#6c8cff,#8f6cff)">م</div>
+           style="background:linear-gradient(135deg,#6c8cff,#8f6cff)" id="brand-logo">م</div>
       <div class="text-center">
-        <div class="font-extrabold text-2xl">منصّتي</div>
-        <div class="text-sm text-[#8d94b8] mt-1">سجل الدخول عشان تكمل لنظام إدارة السنتر</div>
+        <div class="font-extrabold text-2xl" id="brand-name">منصّتي</div>
+        <div class="text-sm text-[#8d94b8] mt-1" id="brand-tagline">سجل الدخول عشان تكمل لنظام إدارة السنتر</div>
       </div>
     </div>
 
@@ -48,6 +48,14 @@
 
 <script>
 'use strict';
+// اسم المنصة من الإعدادات
+fetch('/api/settings').then(r => r.json()).then(st => {
+  if (!st || !st.platform_name) return;
+  document.getElementById('brand-name').textContent = st.platform_name;
+  document.getElementById('brand-logo').textContent = String(st.platform_name).trim().charAt(0) || 'م';
+  if (document.title.includes('منصّتي')) document.title = document.title.replace('منصّتي', st.platform_name);
+}).catch(() => {});
+
 const form = document.getElementById('login-form');
 const btn = document.getElementById('submit-btn');
 const err = document.getElementById('err');
