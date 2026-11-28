@@ -1,0 +1,3 @@
+node_modules/
+center.db*
+.DS_Store
