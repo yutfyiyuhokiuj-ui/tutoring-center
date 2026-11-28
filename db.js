@@ -75,6 +75,15 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS teachers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  phone TEXT,
+  subject TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS grades (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
@@ -163,7 +172,29 @@ function seed() {
   console.log('Seed data inserted:', studentId, 'students');
 }
 
+// ترقية من النسخ القديمة: عمود ربط المدرس بالمجموعات
+try {
+  db.exec('ALTER TABLE groups ADD COLUMN teacher_id INTEGER REFERENCES teachers(id) ON DELETE SET NULL');
+} catch (e) { /* العمود موجود خلاص */ }
+
 seed();
+
+// ---------- تحويل أسماء المدرسين القديمة في المجموعات لسجلات في جدول المدرسين ----------
+function backfillTeachers() {
+  const c = db.prepare('SELECT COUNT(*) AS c FROM teachers').get().c;
+  if (c > 0) return;
+  const names = db.prepare("SELECT DISTINCT teacher FROM groups WHERE teacher IS NOT NULL AND teacher <> ''").all();
+  if (!names.length) return;
+  const ins = db.prepare('INSERT INTO teachers (name, subject) VALUES (?,?)');
+  const getSubject = db.prepare('SELECT subject FROM groups WHERE teacher = ? LIMIT 1');
+  const link = db.prepare('UPDATE groups SET teacher_id = ? WHERE teacher = ?');
+  for (const { teacher } of names) {
+    const id = ins.run(teacher, getSubject.get(teacher)?.subject || null).lastInsertRowid;
+    link.run(id, teacher);
+  }
+  console.log('Teachers backfilled:', names.length);
+}
+backfillTeachers();
 
 // ---------- مستخدم الإدارة الافتراضي (أول تشغيل بس) ----------
 function ensureAdmin() {
