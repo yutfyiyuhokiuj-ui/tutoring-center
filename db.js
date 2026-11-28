@@ -91,6 +91,11 @@ CREATE TABLE IF NOT EXISTS grades (
   score REAL NOT NULL,
   UNIQUE (exam_id, student_id)
 );
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
 `);
 
 // ---------- بيانات تجريبية عند أول تشغيل ----------
@@ -195,6 +200,14 @@ function backfillTeachers() {
   console.log('Teachers backfilled:', names.length);
 }
 backfillTeachers();
+
+// ---------- إعدادات المنصة الافتراضية ----------
+function ensureSettings() {
+  const ins = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?,?)');
+  ins.run('platform_name', 'منصّتي');
+  ins.run('platform_tagline', 'إدارة السنتر والدروس');
+}
+ensureSettings();
 
 // ---------- مستخدم الإدارة الافتراضي (أول تشغيل بس) ----------
 function ensureAdmin() {
