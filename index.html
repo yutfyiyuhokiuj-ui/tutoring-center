@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="لوحة تحكم السنتر: إحصائيات الطلاب والحصص، رسوم الحضور والإيرادات، وامتلاء المجموعات.">
+<title>لوحة التحكم · منصّتي</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="text-[#eef1ff]">
+<div id="shell" class="flex min-h-screen"></div>
+<script src="app.js"></script>
+<script>
+/* dashboard.js — لوحة التحكم: KPIs + Chart.js + امتلاء المجموعات */
+'use strict';
+
+(async function () {
+  const app = renderShell('index');
+  try {
+    const s = await api('/stats');
+    const attPct = s.attendanceToday.total
+      ? Math.round((100 * s.attendanceToday.present) / s.attendanceToday.total)
+      : null;
+
+    app.innerHTML = `
+      <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
+        <div>
+          <h1 class="text-2xl font-extrabold">لوحة التحكم</h1>
+          <div class="text-sm text-[#8d94b8] mt-1">نظرة عامة على السنتر — ${esc(s.month)}</div>
+        </div>
+        <a class="btn" href="students.html"><i class="fa-solid fa-plus ml-1"></i>إضافة طالب</a>
+      </div>
+
+      <div class="grid gap-4 mb-6" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+        ${[
+          { l: 'الطلاب النشطين', v: s.students, h: `في ${s.groups} مجموعات`, icon: 'fa-user-graduate', c: '#6c8cff' },
+          { l: 'تحصيل الشهر ده', v: fmtMoney(s.revenue), h: 'المصاريف المدفوعة', icon: 'fa-money-bill-wave', c: '#34d399' },
+          { l: 'حضور النهاردة', v: attPct === null ? '—' : attPct + '%', h: s.attendanceToday.total ? `${s.attendanceToday.present} من ${s.attendanceToday.total}` : 'مفيش حصص مسجلة النهاردة', icon: 'fa-clipboard-check', c: '#8f6cff' },
+          { l: 'لسه مدفعوش', v: s.unpaid.length, h: 'طلاب محتاجين متابعة', icon: 'fa-bell', c: '#fbbf24' },
+        ].map(k => `
+          <div class="card p-5 relative overflow-hidden">
+            <div class="absolute -left-6 -top-6 w-24 h-24 rounded-full" style="background:radial-gradient(circle,${k.c}33,transparent 70%)"></div>
+            <div class="flex items-center gap-2 text-[#8d94b8] text-sm font-semibold"><i class="fa-solid ${k.icon}" style="color:${k.c}"></i>${k.l}</div>
+            <div class="text-3xl font-extrabold mt-2">${k.v}</div>
+            <div class="text-xs text-[#8d94b8] mt-1">${k.h}</div>
+          </div>`).join('')}
+      </div>
+
+      <div class="grid lg:grid-cols-5 gap-4 mb-4">
+        <div class="card p-5 lg:col-span-3">
+          <h3 class="font-bold text-sm mb-3">نسبة الحضور — آخر الحصص</h3>
+          <div class="h-56"><canvas id="attChart"></canvas></div>
+        </div>
+        <div class="card p-5 lg:col-span-2">
+          <h3 class="font-bold text-sm mb-3">إيراد آخر 6 شهور</h3>
+          <div class="h-56"><canvas id="revChart"></canvas></div>
+        </div>
+      </div>
+
+      <div class="grid lg:grid-cols-5 gap-4 mb-4">
+        <div class="card p-5 lg:col-span-3">
+          <h3 class="font-bold text-sm mb-3">أحدث المدفوعات</h3>
+          ${s.latestPayments.length ? `<table class="w-full text-sm">
+            <thead><tr class="text-[#8d94b8] text-xs border-b border-[#2a3153]">
+              <th class="text-right py-2">الطالب</th><th class="text-right">المبلغ</th><th class="text-right">الشهر</th><th class="text-right">الطريقة</th><th class="text-right">التاريخ</th></tr></thead>
+            <tbody>${s.latestPayments.map(p => `
+              <tr class="border-b border-[#2a3153]/50 hover:bg-indigo-500/5">
+                <td class="py-2.5 font-semibold">${esc(p.student)}</td><td>${fmtMoney(p.amount)}</td><td>${esc(p.month)}</td>
+                <td><span class="badge blue">${esc(p.method)}</span></td><td class="text-[#8d94b8]">${esc(p.paid_at)}</td></tr>`).join('')}
+            </tbody></table>` : emptyState('مفيش مدفوعات لسه')}
+        </div>
+        <div class="card p-5 lg:col-span-2">
+          <h3 class="font-bold text-sm mb-3">امتلاء المجموعات</h3>
+          ${s.occupancy.map(g => `
+            <div class="mb-4">
+              <div class="flex justify-between text-[13px] mb-1.5">
+                <span>${esc(g.name)}</span><span class="text-[#8d94b8]">${g.enrolled}/${g.capacity}</span>
+              </div>
+              <div class="meter"><div style="width:${Math.min(g.fill_pct || 0, 100)}%"></div></div>
+            </div>`).join('')}
+        </div>
+      </div>
+
+      <div class="card p-5">
+        <h3 class="font-bold text-sm mb-3"><i class="fa-solid fa-bell text-amber-400 ml-1"></i>طلاب لسه مدفعوش مصاريف ${esc(s.month)}</h3>
+        ${s.unpaid.length ? `<table class="w-full text-sm">
+          <thead><tr class="text-[#8d94b8] text-xs border-b border-[#2a3153]">
+            <th class="text-right py-2">الطالب</th><th class="text-right">المجموعة</th><th class="text-right">المستحق</th><th class="text-right">تليفون ولي الأمر</th></tr></thead>
+          <tbody>${s.unpaid.map(u => `
+            <tr class="border-b border-[#2a3153]/50 hover:bg-indigo-500/5">
+              <td class="py-2.5 font-semibold">${esc(u.name)}</td><td>${esc(u.group_name)}</td>
+              <td>${fmtMoney(u.monthly_fee)}</td><td dir="ltr" class="text-[#8d94b8]">${esc(u.parent_phone || '—')}</td></tr>`).join('')}
+          </tbody></table>` : emptyState('كل الطلاب دافعين 🎉')}
+      </div>`;
+
+    const base = {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#8d94b8', font: { family: 'Cairo' } }, grid: { display: false } },
+        y: { ticks: { color: '#8d94b8' }, grid: { color: '#2a315355' } },
+      },
+    };
+    new Chart(document.getElementById('attChart'), {
+      type: 'bar',
+      data: {
+        labels: s.week.map(d => d.date.slice(5)),
+        datasets: [{ data: s.week.map(d => Math.round((100 * d.present) / d.total)), backgroundColor: '#34d399cc', borderRadius: 6 }],
+      },
+      options: { ...base, scales: { ...base.scales, y: { ...base.scales.y, max: 100 } } },
+    });
+    new Chart(document.getElementById('revChart'), {
+      type: 'line',
+      data: {
+        labels: s.revenueByMonth.map(r => r.month),
+        datasets: [{ data: s.revenueByMonth.map(r => r.total), borderColor: '#8f6cff', backgroundColor: '#8f6cff22', fill: true, tension: .35, pointBackgroundColor: '#8f6cff' }],
+      },
+      options: base,
+    });
+  } catch (e) {
+    app.innerHTML = `<div class="text-center text-[#f87171] py-10">حصل خطأ: ${esc(e.message)}</div>`;
+  }
+})();
+
+</script>
+</body>
+</html>
