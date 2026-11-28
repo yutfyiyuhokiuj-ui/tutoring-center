@@ -170,24 +170,32 @@ const routes = {
        FROM payments p JOIN students s ON s.id = p.student_id
        ORDER BY p.paid_at DESC, p.id DESC LIMIT 8`
     ).all();
-    // طلاب الشهر ده لسه مدفعوش
-    const unpaid = db.prepare(
-      `SELECT s.id, s.name, s.parent_phone, g.name AS group_name, g.monthly_fee
-       FROM students s JOIN groups g ON g.id = s.group_id
+    // طلاب الشهر ده لسه مدفعوش (LEFT JOIN عشان اللي من غير مجموعة يظهروا برضه)
+    const unpaidFrom = `FROM students s LEFT JOIN groups g ON g.id = s.group_id
        WHERE s.active = 1 AND NOT EXISTS (
          SELECT 1 FROM payments p WHERE p.student_id = s.id AND p.month = ?
-       ) ORDER BY s.name LIMIT 12`
+       )`;
+    const unpaidCount = db.prepare(`SELECT COUNT(*) c ${unpaidFrom}`).get(month).c;
+    const unpaid = db.prepare(
+      `SELECT s.id, s.name, s.parent_phone, g.name AS group_name, g.monthly_fee ${unpaidFrom} ORDER BY s.name LIMIT 12`
     ).all(month);
-    return { students, groups, revenue, month, attendanceToday: att, week, revenueByMonth, occupancy, latestPayments, unpaid };
+    return { students, groups, revenue, month, attendanceToday: att, week, revenueByMonth, occupancy, latestPayments, unpaid, unpaidCount };
   },
 
   'GET /api/students': (q) => {
     const search = q.get('search');
     const groupId = q.get('group_id');
-    let sql = `SELECT s.*, g.name AS group_name FROM students s LEFT JOIN groups g ON g.id = s.group_id WHERE 1=1`;
+    const nowD = new Date();
+    const month = q.get('month') || `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}`;
+    let sql = `SELECT s.*, g.name AS group_name, g.monthly_fee FROM students s LEFT JOIN groups g ON g.id = s.group_id WHERE 1=1`;
     const args = [];
     if (search) { sql += ' AND (s.name LIKE ? OR s.phone LIKE ?)'; args.push(`%${search}%`, `%${search}%`); }
     if (groupId) { sql += ' AND s.group_id = ?'; args.push(Number(groupId)); }
+    if (q.get('unpaid') === '1') {
+      // فلتر لسه ما دفعوش: طلاب نشطين مفيش ليهم أي دفعة في الشهر ده
+      sql += ` AND s.active = 1 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.student_id = s.id AND p.month = ?)`;
+      args.push(month);
+    }
     sql += ' ORDER BY s.id DESC';
     return db.prepare(sql).all(...args);
   },
@@ -199,6 +207,30 @@ const routes = {
       'INSERT INTO students (name, phone, parent_phone, school, group_id) VALUES (?,?,?,?,?)'
     ).run(name.trim(), phone || null, parent_phone || null, school || null, group_id || null);
     return db.prepare('SELECT * FROM students WHERE id = ?').get(r.lastInsertRowid);
+  },
+
+  // إعدادات المنصة (الاسم والوصف اللي بيظهروا في القايمة الجانبية وصفحة الدخول)
+  'GET /api/settings': () => {
+    const rows = db.prepare('SELECT key, value FROM settings').all();
+    return Object.fromEntries(rows.map(r => [r.key, r.value]));
+  },
+
+  'PUT /api/settings': async (q, body) => {
+    const allowed = ['platform_name', 'platform_tagline'];
+    const up = db.prepare(
+      'INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    );
+    let changed = 0;
+    for (const k of allowed) {
+      if (body[k] === undefined) continue;
+      const v = String(body[k]).trim().slice(0, 60);
+      if (!v) throw Object.assign(new Error('القيمة مش ممكن تبقى فاضية'), { status: 400 });
+      up.run(k, v);
+      changed++;
+    }
+    if (!changed) throw Object.assign(new Error('مفيش إعدادات اتبعتت'), { status: 400 });
+    const rows = db.prepare('SELECT key, value FROM settings').all();
+    return Object.fromEntries(rows.map(r => [r.key, r.value]));
   },
 
   'GET /api/groups': () => db.prepare(
@@ -393,7 +425,9 @@ const server = http.createServer(async (req, res) => {
     const matched = matchRoute(req.method, url.pathname);
     if (!matched) return send(res, 404, { error: 'المسار مش موجود' });
     const routeKey = `${req.method} ${url.pathname}`;
-    if (routeKey !== 'POST /api/auth/login' && !currentUser(req)) {
+    // تسجيل الدخول وقراءة الإعدادات (اسم المنصة على صفحة الدخول) مسموح بيهم من غير جلسة
+    const publicApi = routeKey === 'POST /api/auth/login' || routeKey === 'GET /api/settings';
+    if (!publicApi && !currentUser(req)) {
       return send(res, 401, { error: 'محتاج تسجل الدخول الأول' });
     }
     try {
