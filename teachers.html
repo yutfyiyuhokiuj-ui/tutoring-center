@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>المدرسين · منصّتي</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="text-[#eef1ff]">
+<div id="shell" class="flex min-h-screen"></div>
+<script src="app.js"></script>
+<script>
+/* teachers.js — إدارة المدرسين وربطهم بالمجموعات */
+'use strict';
+
+(async function () {
+  const app = renderShell('teachers');
+  try {
+    let groups = [];
+    let teachers = [];
+
+    async function load() {
+      [groups, teachers] = await Promise.all([api('/groups'), api('/teachers')]);
+
+      document.getElementById('count').textContent = `${teachers.length} مدرس`;
+      document.getElementById('tableWrap').innerHTML = teachers.length ? `
+        <table class="w-full text-sm">
+          <thead><tr class="text-[#8d94b8] text-xs border-b border-[#2a3153]">
+            <th class="text-right py-2">#</th><th class="text-right">الاسم</th><th class="text-right">المادة</th>
+            <th class="text-right">التليفون</th><th class="text-right">المجموعات</th>
+            <th class="text-right">الطلاب</th><th></th></tr></thead>
+          <tbody>${teachers.map(t => `
+            <tr class="border-b border-[#2a3153]/50 hover:bg-indigo-500/5">
+              <td class="py-2.5 text-[#8d94b8]">${t.id}</td>
+              <td class="font-bold">${esc(t.name)}</td>
+              <td>${esc(t.subject || '—')}</td>
+              <td dir="ltr" class="text-[#8d94b8]">${esc(t.phone || '—')}</td>
+              <td>${t.groups.length
+                ? t.groups.map(g => `<span class="badge blue ml-1">${esc(g.name)}</span>`).join('')
+                : '<span class="text-[#8d94b8]">—</span>'}</td>
+              <td class="text-[#8d94b8]">${t.student_count}</td>
+              <td class="whitespace-nowrap">
+                <button class="btn ghost sm" data-edit="${t.id}">تعديل</button>
+                <button class="btn ghost sm text-[#f87171]" data-del="${t.id}">حذف</button>
+              </td>
+            </tr>`).join('')}
+          </tbody></table>` : emptyState('مفيش مدرسين لسه — ضيف أول مدرس');
+
+      document.querySelectorAll('[data-edit]').forEach(b =>
+        b.onclick = () => openTeacherModal(teachers.find(t => t.id === Number(b.dataset.edit))));
+      document.querySelectorAll('[data-del]').forEach(b =>
+        b.onclick = async () => {
+          const t = teachers.find(x => x.id === Number(b.dataset.del));
+          if (!confirm(`متأكد إنك عايز تمسح "${t.name}"؟ مجموعاته هتفضل بس من غير مدرس مربوط.`)) return;
+          try {
+            await api('/teachers/' + t.id, { method: 'DELETE' });
+            toast('اتمسح المدرس ✅');
+            load();
+          } catch (err) { toast(err.message, false); }
+        });
+    }
+
+    function groupCheckboxes(selectedIds) {
+      if (!groups.length) return '<div class="text-[#8d94b8] text-sm">مفيش مجموعات لسه</div>';
+      return `<div class="grid gap-1.5 max-h-48 overflow-auto border border-[#2a3153] rounded-xl p-3">
+        ${groups.map(g => `
+          <label class="flex items-center gap-2 text-sm cursor-pointer">
+            <input type="checkbox" name="grp" value="${g.id}" ${selectedIds.includes(g.id) ? 'checked' : ''} class="accent-indigo-500 w-4 h-4" />
+            <span>${esc(g.name)}</span>
+            ${g.teacher_id && !selectedIds.includes(g.id)
+              ? `<span class="text-xs text-[#8d94b8]">(دلوقتي مع ${esc(g.teacher)})</span>` : ''}
+          </label>`).join('')}
+      </div>`;
+    }
+
+    function openTeacherModal(t) {
+      const isEdit = !!t;
+      const selected = isEdit ? t.groups.map(g => g.id) : [];
+      openModal(isEdit ? `تعديل: ${t.name}` : 'مدرس جديد', `
+        <form id="tForm" class="grid gap-3">
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">اسم المدرس<input name="name" required value="${isEdit ? esc(t.name) : ''}" placeholder="مثال: م/ أحمد سامي" /></label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">المادة<input name="subject" value="${isEdit ? esc(t.subject || '') : ''}" placeholder="فيزياء" /></label>
+            <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">التليفون<input name="phone" dir="ltr" value="${isEdit ? esc(t.phone || '') : ''}" /></label>
+          </div>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">المجموعات اللي بيدرّسها</label>
+          ${groupCheckboxes(selected)}
+          <div class="flex gap-2.5 mt-1">
+            <button class="btn" type="submit">حفظ</button>
+            <button class="btn ghost" type="button" onclick="closeModal()">إلغاء</button>
+          </div>
+        </form>`);
+      bindForm('tForm', async body => {
+        const group_ids = [...document.querySelectorAll('input[name="grp"]:checked')].map(c => Number(c.value));
+        const payload = { name: body.name, subject: body.subject, phone: body.phone, group_ids };
+        if (isEdit) {
+          await api('/teachers/' + t.id, { method: 'PUT', body: JSON.stringify(payload) });
+          toast('تم التعديل ✅');
+        } else {
+          await api('/teachers', { method: 'POST', body: JSON.stringify(payload) });
+          toast('تمت إضافة المدرس ✅');
+        }
+        closeModal();
+        load();
+      });
+    }
+
+    app.innerHTML = `
+      <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
+        <div><h1 class="text-2xl font-extrabold">المدرسين</h1><div class="text-sm text-[#8d94b8] mt-1" id="count"></div></div>
+        <button class="btn" id="addBtn"><i class="fa-solid fa-plus ml-1"></i>مدرس جديد</button>
+      </div>
+      <div class="card p-5" id="tableWrap"></div>`;
+
+    document.getElementById('addBtn').onclick = () => openTeacherModal(null);
+
+    await load();
+  } catch (e) {
+    app.innerHTML = `<div class="text-center text-[#f87171] py-10">حصل خطأ: ${esc(e.message)}</div>`;
+  }
+})();
+
+</script>
+</body>
+</html>
