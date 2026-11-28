@@ -44,6 +44,10 @@ function readBody(req) {
 const SESSION_DAYS = 7;
 const SESSION_MAX_AGE = SESSION_DAYS * 86400;
 
+// REQUIRE_LOGIN=false يخلي الموقع يفتح على طول من غير تسجيل دخول (للعرض الأونلاين بس)
+// الافتراضي true، يعني النسخة اللي على الجهاز بتفضل بكلمة السر زي ما هي
+const REQUIRE_LOGIN = !/^(0|false|no|off)$/i.test(String(process.env.REQUIRE_LOGIN ?? 'true').trim());
+
 function parseCookies(req) {
   const out = {};
   for (const part of (req.headers.cookie || '').split(';')) {
@@ -61,6 +65,15 @@ function getSessionUser(req) {
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > datetime('now')`
   ).get(sid) || null;
+}
+
+// المستخدم الحالي: من الجلسة، أو مستخدم عرض لو تسجيل الدخول متعطّل
+function currentUser(req) {
+  const u = getSessionUser(req);
+  if (u) return u;
+  if (REQUIRE_LOGIN) return null;
+  return db.prepare('SELECT id, username, display_name FROM users ORDER BY id LIMIT 1').get()
+    || { id: 0, username: 'guest', display_name: 'زائر' };
 }
 
 function createSession(userId) {
@@ -125,7 +138,7 @@ const routes = {
   },
 
   'GET /api/auth/me': (q, body, params, req) => {
-    return { user: getSessionUser(req) };
+    return { user: currentUser(req), login_required: REQUIRE_LOGIN };
   },
 
   'GET /api/stats': () => {
@@ -380,7 +393,7 @@ const server = http.createServer(async (req, res) => {
     const matched = matchRoute(req.method, url.pathname);
     if (!matched) return send(res, 404, { error: 'المسار مش موجود' });
     const routeKey = `${req.method} ${url.pathname}`;
-    if (routeKey !== 'POST /api/auth/login' && !getSessionUser(req)) {
+    if (routeKey !== 'POST /api/auth/login' && !currentUser(req)) {
       return send(res, 401, { error: 'محتاج تسجل الدخول الأول' });
     }
     try {
@@ -402,7 +415,7 @@ const server = http.createServer(async (req, res) => {
   // صفحات HTML محمية: غير المسجل يتحوّل لصفحة الدخول
   const isLoginPage = url.pathname === '/login.html';
   const isHtmlPage = url.pathname === '/' || url.pathname.endsWith('.html');
-  if (isHtmlPage && !isLoginPage && !getSessionUser(req)) {
+  if (isHtmlPage && !isLoginPage && !currentUser(req)) {
     res.writeHead(302, { Location: '/login.html' });
     return res.end();
   }
