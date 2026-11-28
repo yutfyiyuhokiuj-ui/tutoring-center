@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تقرير ولي الأمر · منصّتي</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="text-[#eef1ff]">
+<div id="shell" class="flex min-h-screen"></div>
+<script src="app.js"></script>
+<script>
+/* report.js — تقرير ولي الأمر الجاهز للطباعة */
+'use strict';
+
+(async function () {
+  const app = renderShell('report');
+  try {
+    const id = qs().get('id');
+    const students = await api('/students');
+
+    if (!id) {
+      app.innerHTML = `
+        <div class="mb-6">
+          <h1 class="text-2xl font-extrabold">تقرير ولي الأمر</h1>
+          <div class="text-sm text-[#8d94b8] mt-1">اختار الطالب واطلع تقرير كامل جاهز للطباعة أو PDF</div>
+        </div>
+        <div class="card p-5">
+          <div class="flex gap-2.5 items-center flex-wrap">
+            <select id="stSel" class="w-80">${students.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>
+            <button class="btn" id="go"><i class="fa-solid fa-file-lines ml-1"></i>عرض التقرير</button>
+          </div>
+        </div>`;
+      document.getElementById('go').onclick = () => (location.search = '?id=' + document.getElementById('stSel').value);
+      return;
+    }
+
+    const r = await api('/report/' + id);
+    const attPct = r.attendance.total ? Math.round((100 * r.attendance.present) / r.attendance.total) : 0;
+    const statusLabel = { present: 'حاضر', absent: 'غايب', late: 'متأخر' };
+
+    app.innerHTML = `
+      <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
+        <h1 class="text-2xl font-extrabold">تقرير ولي الأمر</h1>
+        <div class="flex gap-2.5">
+          <a class="btn ghost" href="report.html"><i class="fa-solid fa-arrow-right ml-1"></i>طالب تاني</a>
+          <button class="btn" onclick="window.print()"><i class="fa-solid fa-print ml-1"></i>طباعة / PDF</button>
+        </div>
+      </div>
+      <div class="report-card p-7">
+        <div class="flex justify-between items-start border-b-2 border-[#e5e8f5] pb-4 mb-5">
+          <div>
+            <h2 class="text-xl font-extrabold">${esc(r.student.name)}</h2>
+            <div class="muted text-[13px] mt-1">${esc(r.student.group_name || 'بدون مجموعة')} — ${esc(r.student.subject || '')}</div>
+            <div class="muted text-[13px]">المدرس: ${esc(r.student.teacher || '—')} • ${esc(r.student.days || '')} ${esc(r.student.time || '')}</div>
+          </div>
+          <div class="muted text-[13px]" dir="ltr">${todayISO()}</div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3 mb-5">
+          <div class="report-stat p-3 text-center">
+            <div class="text-2xl font-extrabold text-indigo-700">${attPct}%</div>
+            <div class="muted text-xs">نسبة الحضور (${r.attendance.present} من ${r.attendance.total})</div>
+          </div>
+          <div class="report-stat p-3 text-center">
+            <div class="text-2xl font-extrabold text-indigo-700">${r.avgPct === null ? '—' : r.avgPct + '%'}</div>
+            <div class="muted text-xs">متوسط الدرجات</div>
+          </div>
+          <div class="report-stat p-3 text-center">
+            <div class="text-2xl font-extrabold text-indigo-700">${r.payments.length}</div>
+            <div class="muted text-xs">دفعات مسجلة</div>
+          </div>
+        </div>
+
+        <h4 class="text-sm font-bold text-indigo-700 mt-4 mb-2">آخر الحصص</h4>
+        ${r.recentAtt.length ? `<table class="w-full text-sm"><thead><tr><th class="text-right py-1.5">التاريخ</th><th class="text-right">الحالة</th></tr></thead>
+          <tbody>${r.recentAtt.map(a => `<tr><td class="py-1.5">${esc(a.date)}</td><td>${statusLabel[a.status]}</td></tr>`).join('')}</tbody></table>`
+          : '<p class="muted text-sm">لا يوجد حضور مسجل</p>'}
+
+        <h4 class="text-sm font-bold text-indigo-700 mt-4 mb-2">الدرجات</h4>
+        ${r.grades.length ? `<table class="w-full text-sm"><thead><tr><th class="text-right py-1.5">الامتحان</th><th class="text-right">التاريخ</th><th class="text-right">الدرجة</th><th class="text-right">النسبة</th></tr></thead>
+          <tbody>${r.grades.map(g => `<tr><td class="py-1.5">${esc(g.title)}</td><td>${esc(g.date)}</td><td>${g.score} / ${g.max_score}</td><td>${g.pct}%</td></tr>`).join('')}</tbody></table>`
+          : '<p class="muted text-sm">لا توجد درجات مسجلة</p>'}
+
+        <h4 class="text-sm font-bold text-indigo-700 mt-4 mb-2">المصاريف</h4>
+        ${r.payments.length ? `<table class="w-full text-sm"><thead><tr><th class="text-right py-1.5">الشهر</th><th class="text-right">المبلغ</th><th class="text-right">تاريخ الدفع</th><th class="text-right">الطريقة</th></tr></thead>
+          <tbody>${r.payments.map(p => `<tr><td class="py-1.5">${esc(p.month)}</td><td>${fmtMoney(p.amount)}</td><td>${esc(p.paid_at)}</td><td>${esc(p.method)}</td></tr>`).join('')}</tbody></table>`
+          : '<p class="muted text-sm">لا توجد مدفوعات مسجلة</p>'}
+      </div>`;
+  } catch (e) {
+    app.innerHTML = `<div class="text-center text-[#f87171] py-10">حصل خطأ: ${esc(e.message)}</div>`;
+  }
+})();
+
+</script>
+</body>
+</html>
