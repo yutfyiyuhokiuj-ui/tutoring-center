@@ -53,6 +53,20 @@ input:focus, select:focus { border-color: #6c8cff; box-shadow: 0 0 0 3px rgba(10
 .btn.ghost { background: #20263f; box-shadow: none; border: 1px solid #2a3153; }
 .btn.sm { padding: 5px 12px; font-size: 12.5px; }
 
+/* زرار فلتر (شيب) */
+.chip {
+  font-family: inherit;
+  background: #161a30; color: #8d94b8;
+  border: 1px solid #2a3153; border-radius: 999px;
+  padding: 8px 16px; font-weight: 700; font-size: 13px;
+  cursor: pointer; transition: .15s;
+}
+.chip:hover { color: #eef1ff; border-color: #6c8cff; }
+.chip.chip-on {
+  background: rgba(251,191,36,.15); color: #fbbf24;
+  border-color: rgba(251,191,36,.5);
+}
+
 /* المودال */
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(6,8,18,.7);
