@@ -1,5 +1,6 @@
 // db.js — طبقة قاعدة البيانات (SQLite المدمجة في Node، بدون أي مكتبات خارجية)
 const { DatabaseSync } = require('node:sqlite');
+const crypto = require('node:crypto');
 const path = require('node:path');
 
 const db = new DatabaseSync(path.join(__dirname, 'center.db'));
@@ -56,6 +57,22 @@ CREATE TABLE IF NOT EXISTS exams (
   title TEXT NOT NULL,
   date TEXT NOT NULL,
   max_score REAL NOT NULL DEFAULT 100
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE,
+  pass_hash TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  display_name TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS grades (
@@ -147,5 +164,19 @@ function seed() {
 }
 
 seed();
+
+// ---------- مستخدم الإدارة الافتراضي (أول تشغيل بس) ----------
+function ensureAdmin() {
+  const c = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
+  if (c > 0) return;
+  const username = process.env.ADMIN_USERNAME || 'admin';
+  const password = process.env.ADMIN_PASSWORD || 'admin123';
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  db.prepare('INSERT INTO users (username, pass_hash, salt, display_name) VALUES (?,?,?,?)')
+    .run(username, hash, salt, 'مدير السنتر');
+  console.log(`Default admin user created: ${username}`);
+}
+ensureAdmin();
 
 module.exports = db;
