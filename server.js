@@ -73,6 +73,38 @@ function createSession(userId) {
 }
 
 // ---------- منطق الـ API ----------
+
+// أدوات المدرسين
+function teacherWithGroups(id) {
+  const t = db.prepare('SELECT * FROM teachers WHERE id = ?').get(id);
+  if (!t) return null;
+  const groups = db.prepare('SELECT id, name FROM groups WHERE teacher_id = ? ORDER BY id').all(id);
+  const studentCount = db.prepare(
+    `SELECT COUNT(*) c FROM students s JOIN groups g ON g.id = s.group_id
+     WHERE g.teacher_id = ? AND s.active = 1`
+  ).get(id).c;
+  return { ...t, groups, group_count: groups.length, student_count: studentCount };
+}
+
+function assignGroupsToTeacher(teacherId, teacherName, groupIds) {
+  const ids = groupIds.map(Number).filter(Number.isInteger);
+  db.prepare('BEGIN').run();
+  try {
+    if (ids.length) {
+      const ph = ids.map(() => '?').join(',');
+      db.prepare(`UPDATE groups SET teacher_id = NULL WHERE teacher_id = ? AND id NOT IN (${ph})`).run(teacherId, ...ids);
+      const up = db.prepare('UPDATE groups SET teacher_id = ?, teacher = ? WHERE id = ?');
+      for (const id of ids) up.run(teacherId, teacherName, id);
+    } else {
+      db.prepare('UPDATE groups SET teacher_id = NULL WHERE teacher_id = ?').run(teacherId);
+    }
+    db.prepare('COMMIT').run();
+  } catch (e) {
+    db.prepare('ROLLBACK').run();
+    throw e;
+  }
+}
+
 const routes = {
   'POST /api/auth/login': async (q, body) => {
     const { username, password } = body || {};
@@ -277,35 +309,39 @@ const routes = {
     return { saved: records.length };
   },
 
-  'GET /api/report/:studentId': (q, body, params) => {
-    const student = db.prepare(
-      `SELECT s.*, g.name AS group_name, g.subject, g.teacher, g.monthly_fee, g.days, g.time
-       FROM students s LEFT JOIN groups g ON g.id = s.group_id WHERE s.id = ?`
-    ).get(params.studentId);
-    if (!student) throw Object.assign(new Error('الطالب مش موجود'), { status: 404 });
+  'GET /api/teachers': () => {
+    return db.prepare('SELECT id FROM teachers ORDER BY id').all()
+      .map(r => teacherWithGroups(r.id));
+  },
 
-    const att = db.prepare(
-      `SELECT COUNT(*) total,
-              SUM(status='present') present,
-              SUM(status='late') late,
-              SUM(status='absent') absent
-       FROM attendance WHERE student_id = ?`
-    ).get(student.id);
-    const recentAtt = db.prepare(
-      'SELECT date, status FROM attendance WHERE student_id = ? ORDER BY date DESC LIMIT 10'
-    ).all(student.id);
-    const payments = db.prepare(
-      'SELECT month, amount, paid_at, method FROM payments WHERE student_id = ? ORDER BY month DESC'
-    ).all(student.id);
-    const grades = db.prepare(
-      `SELECT e.title, e.date, e.max_score, g.score, ROUND(100.0 * g.score / e.max_score) pct
-       FROM grades g JOIN exams e ON e.id = g.exam_id
-       WHERE g.student_id = ? ORDER BY e.date DESC`
-    ).all(student.id);
-    const avgPct = grades.length
-      ? Math.round(grades.reduce((a, g) => a + g.pct, 0) / grades.length)
-      : null;
-    return { student, attendance: att, recentAtt, payments, grades, avgPct };
+  'POST /api/teachers': async (q, body) => {
+    const { name, phone, subject, group_ids } = body;
+    if (!name || !name.trim()) throw Object.assign(new Error('اسم المدرس مطلوب'), { status: 400 });
+    const r = db.prepare('INSERT INTO teachers (name, phone, subject) VALUES (?,?,?)')
+      .run(name.trim(), phone || null, subject || null);
+    if (Array.isArray(group_ids)) assignGroupsToTeacher(r.lastInsertRowid, name.trim(), group_ids);
+    return teacherWithGroups(r.lastInsertRowid);
+  },
+
+  'PUT /api/teachers/:id': async (q, body, params) => {
+    const t = db.prepare('SELECT * FROM teachers WHERE id = ?').get(params.id);
+    if (!t) throw Object.assign(new Error('المدرس مش موجود'), { status: 404 });
+    const { name, phone, subject, group_ids } = body;
+    const newName = name && name.trim() ? name.trim() : t.name;
+    db.prepare('UPDATE teachers SET name = ?, phone = ?, subject = ? WHERE id = ?')
+      .run(newName, phone !== undefined ? phone : t.phone, subject !== undefined ? subject : t.subject, t.id);
+    // تحديث اسم المدرس المعروض في المجموعات المرتبطة بيه
+    db.prepare('UPDATE groups SET teacher = ? WHERE teacher_id = ?').run(newName, t.id);
+    if (Array.isArray(group_ids)) assignGroupsToTeacher(t.id, newName, group_ids);
+    return teacherWithGroups(t.id);
+  },
+
+  'DELETE /api/teachers/:id': (q, body, params) => {
+    const t = db.prepare('SELECT * FROM teachers WHERE id = ?').get(params.id);
+    if (!t) throw Object.assign(new Error('المدرس مش موجود'), { status: 404 });
+    db.prepare('UPDATE groups SET teacher_id = NULL WHERE teacher_id = ?').run(t.id);
+    db.prepare('DELETE FROM teachers WHERE id = ?').run(t.id);
+    return { ok: true, deleted: t.name };
   },
 };
 
