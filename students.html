@@ -32,7 +32,7 @@
           <thead><tr class="text-[#8d94b8] text-xs border-b border-[#2a3153]">
             <th class="text-right py-2">#</th><th class="text-right">الاسم</th><th class="text-right">المجموعة</th>
             <th class="text-right">المدرسة</th><th class="text-right">التليفون</th><th class="text-right">تليفون ولي الأمر</th>
-            <th class="text-right">انضم</th><th></th></tr></thead>
+            <th class="text-right">انضم</th></tr></thead>
           <tbody>${students.map(s => `
             <tr class="border-b border-[#2a3153]/50 hover:bg-indigo-500/5">
               <td class="py-2.5 text-[#8d94b8]">${s.id}</td>
@@ -42,7 +42,6 @@
               <td dir="ltr" class="text-[#8d94b8]">${esc(s.phone || '—')}</td>
               <td dir="ltr" class="text-[#8d94b8]">${esc(s.parent_phone || '—')}</td>
               <td class="text-[#8d94b8]">${esc(s.joined_at)}</td>
-              <td><a class="btn ghost sm" href="report.html?id=${s.id}">تقرير</a></td>
             </tr>`).join('')}
           </tbody></table>` : emptyState('مفيش نتايج مطابقة');
     }
