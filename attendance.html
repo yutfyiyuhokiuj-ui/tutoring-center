@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الحضور والغياب · منصّتي</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="text-[#eef1ff]">
+<div id="shell" class="flex min-h-screen"></div>
+<script src="app.js"></script>
+<script>
+/* attendance.js — تسجيل حضور حصة كاملة بضغطات */
+'use strict';
+
+(async function () {
+  const app = renderShell('attendance');
+  try {
+    const groups = await api('/groups');
+    if (!groups.length) { app.innerHTML = emptyState('ضيف مجموعة الأول'); return; }
+
+    const groupId = Number(qs().get('group')) || groups[0].id;
+    const date = qs().get('date') || todayISO();
+    const data = await api(`/attendance?group_id=${groupId}&date=${date}`);
+    const state = {};
+    data.roster.forEach(r => (state[r.id] = r.status || 'present'));
+
+    const styles = {
+      present: ['حاضر', 'on-present', '#34d399'],
+      late: ['متأخر', 'on-late', '#fbbf24'],
+      absent: ['غايب', 'on-absent', '#f87171'],
+    };
+
+    app.innerHTML = `
+      <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
+        <div>
+          <h1 class="text-2xl font-extrabold">الحضور والغياب</h1>
+          <div class="text-sm text-[#8d94b8] mt-1">سجّل حضور الحصة بضغطة واحدة لكل طالب</div>
+        </div>
+        <div class="flex gap-2.5 items-center flex-wrap">
+          <select id="gSel">${groups.map(g => `<option value="${g.id}" ${g.id === groupId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
+          <input type="date" id="dSel" value="${esc(date)}" />
+          <button class="btn" id="saveBtn"><i class="fa-solid fa-floppy-disk ml-1"></i>حفظ الحضور</button>
+        </div>
+      </div>
+      <div class="card p-3" id="roster"></div>`;
+
+    const roster = document.getElementById('roster');
+    roster.innerHTML = data.roster.map(r => `
+      <div class="flex items-center justify-between px-3 py-2.5 border-b border-[#2a3153]/50 last:border-0" data-id="${r.id}">
+        <b class="text-sm">${esc(r.name)}</b>
+        <div class="flex gap-1.5">
+          ${Object.entries(styles).map(([k, [label]]) => `<button class="att-btn" data-s="${k}">${label}</button>`).join('')}
+        </div>
+      </div>`).join('') || emptyState('المجموعة دي فاضية');
+
+    const style = document.createElement('style');
+    style.textContent = `.att-btn{font-family:inherit;font-size:12.5px;font-weight:700;border:1px solid #2a3153;background:#161a30;color:#8d94b8;border-radius:8px;padding:5px 12px;cursor:pointer;transition:.12s}
+      .att-btn.on-present{background:rgba(52,211,153,.18);color:#34d399;border-color:rgba(52,211,153,.5)}
+      .att-btn.on-absent{background:rgba(248,113,113,.18);color:#f87171;border-color:rgba(248,113,113,.5)}
+      .att-btn.on-late{background:rgba(251,191,36,.18);color:#fbbf24;border-color:rgba(251,191,36,.5)}`;
+    document.head.appendChild(style);
+
+    const paint = row => {
+      const id = row.dataset.id;
+      row.querySelectorAll('.att-btn').forEach(b => {
+        b.className = 'att-btn' + (b.dataset.s === state[id] ? ' ' + styles[state[id]][1] : '');
+      });
+    };
+    roster.querySelectorAll('[data-id]').forEach(row => {
+      paint(row);
+      row.querySelectorAll('.att-btn').forEach(btn => {
+        btn.onclick = () => { state[row.dataset.id] = btn.dataset.s; paint(row); };
+      });
+    });
+
+    const nav = () => {
+      location.search = `?group=${document.getElementById('gSel').value}&date=${document.getElementById('dSel').value}`;
+    };
+    document.getElementById('gSel').onchange = nav;
+    document.getElementById('dSel').onchange = nav;
+
+    document.getElementById('saveBtn').onclick = async () => {
+      const records = Object.entries(state).map(([student_id, status]) => ({ student_id: Number(student_id), status }));
+      try {
+        await api('/attendance', { method: 'POST', body: JSON.stringify({ group_id: groupId, date, records }) });
+        toast(`اتسجل حضور ${records.length} طالب ✅`);
+      } catch (err) { toast(err.message, false); }
+    };
+  } catch (e) {
+    app.innerHTML = `<div class="text-center text-[#f87171] py-10">حصل خطأ: ${esc(e.message)}</div>`;
+  }
+})();
+
+</script>
+</body>
+</html>
