@@ -1,0 +1,315 @@
+// server.js — سيرفر Node خالص (بدون أي مكتبات خارجية)
+// بيقدّم الواجهة من مجلد public وبيشغّل REST API كامل على /api
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const db = require('./db');
+
+const PORT = process.env.PORT || 3000;
+const PUBLIC_DIR = __dirname;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function send(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', c => {
+      raw += c;
+      if (raw.length > 1e6) reject(new Error('body too large'));
+    });
+    req.on('end', () => {
+      try { resolve(raw ? JSON.parse(raw) : {}); }
+      catch { reject(new Error('invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+// ---------- منطق الـ API ----------
+const routes = {
+  'GET /api/stats': () => {
+    const students = db.prepare('SELECT COUNT(*) c FROM students WHERE active = 1').get().c;
+    const groups = db.prepare('SELECT COUNT(*) c FROM groups').get().c;
+    const nowD = new Date();
+    const month = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}`;
+    const revenue = db.prepare('SELECT COALESCE(SUM(amount),0) s FROM payments WHERE month = ?').get(month).s;
+    const today = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}`;
+    const att = db.prepare(
+      "SELECT COUNT(*) total, SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) present FROM attendance WHERE date = ?"
+    ).get(today);
+    // آخر 7 أيام فيهم حضور مسجل (للرسم البياني)
+    const week = db.prepare(
+      "SELECT date, COUNT(*) total, SUM(status='present') present FROM attendance GROUP BY date ORDER BY date DESC LIMIT 7"
+    ).all().reverse();
+    // إيراد آخر 6 شهور
+    const revenueByMonth = db.prepare(
+      "SELECT month, SUM(amount) total FROM payments GROUP BY month ORDER BY month DESC LIMIT 6"
+    ).all().reverse();
+    // امتلاء المجموعات
+    const occupancy = db.prepare(
+      `SELECT g.id, g.name, g.capacity, COUNT(s.id) enrolled
+       FROM groups g LEFT JOIN students s ON s.group_id = g.id AND s.active = 1
+       GROUP BY g.id ORDER BY g.id`
+    ).all();
+    const latestPayments = db.prepare(
+      `SELECT p.id, p.amount, p.month, p.paid_at, p.method, s.name AS student
+       FROM payments p JOIN students s ON s.id = p.student_id
+       ORDER BY p.paid_at DESC, p.id DESC LIMIT 8`
+    ).all();
+    // طلاب الشهر ده لسه مدفعوش
+    const unpaid = db.prepare(
+      `SELECT s.id, s.name, s.parent_phone, g.name AS group_name, g.monthly_fee
+       FROM students s JOIN groups g ON g.id = s.group_id
+       WHERE s.active = 1 AND NOT EXISTS (
+         SELECT 1 FROM payments p WHERE p.student_id = s.id AND p.month = ?
+       ) ORDER BY s.name LIMIT 12`
+    ).all(month);
+    return { students, groups, revenue, month, attendanceToday: att, week, revenueByMonth, occupancy, latestPayments, unpaid };
+  },
+
+  'GET /api/students': (q) => {
+    const search = q.get('search');
+    const groupId = q.get('group_id');
+    let sql = `SELECT s.*, g.name AS group_name FROM students s LEFT JOIN groups g ON g.id = s.group_id WHERE 1=1`;
+    const args = [];
+    if (search) { sql += ' AND (s.name LIKE ? OR s.phone LIKE ?)'; args.push(`%${search}%`, `%${search}%`); }
+    if (groupId) { sql += ' AND s.group_id = ?'; args.push(Number(groupId)); }
+    sql += ' ORDER BY s.id DESC';
+    return db.prepare(sql).all(...args);
+  },
+
+  'POST /api/students': async (q, body) => {
+    const { name, phone, parent_phone, school, group_id } = body;
+    if (!name || !name.trim()) throw Object.assign(new Error('اسم الطالب مطلوب'), { status: 400 });
+    const r = db.prepare(
+      'INSERT INTO students (name, phone, parent_phone, school, group_id) VALUES (?,?,?,?,?)'
+    ).run(name.trim(), phone || null, parent_phone || null, school || null, group_id || null);
+    return db.prepare('SELECT * FROM students WHERE id = ?').get(r.lastInsertRowid);
+  },
+
+  'GET /api/groups': () => db.prepare(
+    `SELECT g.*, COUNT(s.id) enrolled,
+            ROUND(100.0 * COUNT(s.id) / g.capacity) AS fill_pct
+     FROM groups g LEFT JOIN students s ON s.group_id = g.id AND s.active = 1
+     GROUP BY g.id ORDER BY g.id`
+  ).all(),
+
+  'POST /api/groups': async (q, body) => {
+    const { name, subject, teacher, grade_level, days, time, monthly_fee, capacity } = body;
+    if (!name || !subject || !teacher) throw Object.assign(new Error('الاسم والمادة والمدرس مطلوبين'), { status: 400 });
+    const r = db.prepare(
+      'INSERT INTO groups (name, subject, teacher, grade_level, days, time, monthly_fee, capacity) VALUES (?,?,?,?,?,?,?,?)'
+    ).run(name, subject, teacher, grade_level || '', days || '', time || '', Number(monthly_fee) || 0, Number(capacity) || 30);
+    return db.prepare('SELECT * FROM groups WHERE id = ?').get(r.lastInsertRowid);
+  },
+
+  'GET /api/attendance': (q) => {
+    const groupId = Number(q.get('group_id'));
+    const date = q.get('date') || new Date().toISOString().slice(0, 10);
+    if (!groupId) throw Object.assign(new Error('group_id مطلوب'), { status: 400 });
+    const roster = db.prepare(
+      `SELECT s.id, s.name,
+              (SELECT status FROM attendance a WHERE a.student_id = s.id AND a.date = ?) AS status
+       FROM students s WHERE s.group_id = ? AND s.active = 1 ORDER BY s.name`
+    ).all(date, groupId);
+    const dates = db.prepare(
+      'SELECT DISTINCT date FROM attendance WHERE group_id = ? ORDER BY date DESC LIMIT 20'
+    ).all(groupId).map(r => r.date);
+    return { date, roster, dates };
+  },
+
+  'POST /api/attendance': async (q, body) => {
+    const { group_id, date, records } = body;
+    if (!group_id || !date || !Array.isArray(records)) throw Object.assign(new Error('بيانات ناقصة'), { status: 400 });
+    const up = db.prepare(
+      `INSERT INTO attendance (student_id, group_id, date, status) VALUES (?,?,?,?)
+       ON CONFLICT (student_id, date) DO UPDATE SET status = excluded.status`
+    );
+    const tx = db.prepare('BEGIN');
+    tx.run();
+    try {
+      for (const r of records) up.run(r.student_id, group_id, date, r.status);
+      db.prepare('COMMIT').run();
+    } catch (e) {
+      db.prepare('ROLLBACK').run();
+      throw e;
+    }
+    return { saved: records.length, date };
+  },
+
+  'GET /api/payments': (q) => {
+    const month = q.get('month');
+    let sql = `SELECT p.*, s.name AS student, g.name AS group_name
+               FROM payments p JOIN students s ON s.id = p.student_id
+               LEFT JOIN groups g ON g.id = s.group_id`;
+    const args = [];
+    if (month) { sql += ' WHERE p.month = ?'; args.push(month); }
+    sql += ' ORDER BY p.paid_at DESC, p.id DESC LIMIT 200';
+    const rows = db.prepare(sql).all(...args);
+    const months = db.prepare('SELECT DISTINCT month FROM payments ORDER BY month DESC').all().map(r => r.month);
+    return { rows, months };
+  },
+
+  'POST /api/payments': async (q, body) => {
+    const { student_id, amount, month, method, notes } = body;
+    if (!student_id || !amount || !month) throw Object.assign(new Error('الطالب والمبلغ والشهر مطلوبين'), { status: 400 });
+    const r = db.prepare(
+      'INSERT INTO payments (student_id, amount, month, method, notes) VALUES (?,?,?,?,?)'
+    ).run(student_id, Number(amount), month, method || 'كاش', notes || null);
+    return db.prepare('SELECT * FROM payments WHERE id = ?').get(r.lastInsertRowid);
+  },
+
+  'GET /api/exams': (q) => {
+    const groupId = q.get('group_id');
+    let sql = `SELECT e.*, g.name AS group_name,
+                      (SELECT COUNT(*) FROM grades gr WHERE gr.exam_id = e.id) graded,
+                      (SELECT ROUND(AVG(gr.score),1) FROM grades gr WHERE gr.exam_id = e.id) avg_score
+               FROM exams e JOIN groups g ON g.id = e.group_id`;
+    const args = [];
+    if (groupId) { sql += ' WHERE e.group_id = ?'; args.push(Number(groupId)); }
+    sql += ' ORDER BY e.date DESC';
+    return db.prepare(sql).all(...args);
+  },
+
+  'POST /api/exams': async (q, body) => {
+    const { group_id, title, date, max_score } = body;
+    if (!group_id || !title || !date) throw Object.assign(new Error('المجموعة والعنوان والتاريخ مطلوبين'), { status: 400 });
+    const r = db.prepare(
+      'INSERT INTO exams (group_id, title, date, max_score) VALUES (?,?,?,?)'
+    ).run(group_id, title, date, Number(max_score) || 100);
+    return db.prepare('SELECT * FROM exams WHERE id = ?').get(r.lastInsertRowid);
+  },
+
+  'GET /api/exams/:id/grades': (q, body, params) => {
+    const exam = db.prepare('SELECT * FROM exams WHERE id = ?').get(params.id);
+    if (!exam) throw Object.assign(new Error('الامتحان مش موجود'), { status: 404 });
+    const roster = db.prepare(
+      `SELECT s.id, s.name, (SELECT score FROM grades g WHERE g.exam_id = ? AND g.student_id = s.id) AS score
+       FROM students s WHERE s.group_id = ? AND s.active = 1 ORDER BY s.name`
+    ).all(exam.id, exam.group_id);
+    return { exam, roster };
+  },
+
+  'POST /api/exams/:id/grades': async (q, body, params) => {
+    const { records } = body;
+    if (!Array.isArray(records)) throw Object.assign(new Error('بيانات ناقصة'), { status: 400 });
+    const up = db.prepare(
+      `INSERT INTO grades (exam_id, student_id, score) VALUES (?,?,?)
+       ON CONFLICT (exam_id, student_id) DO UPDATE SET score = excluded.score`
+    );
+    db.prepare('BEGIN').run();
+    try {
+      for (const r of records) up.run(params.id, r.student_id, Number(r.score));
+      db.prepare('COMMIT').run();
+    } catch (e) {
+      db.prepare('ROLLBACK').run();
+      throw e;
+    }
+    return { saved: records.length };
+  },
+
+  'GET /api/report/:studentId': (q, body, params) => {
+    const student = db.prepare(
+      `SELECT s.*, g.name AS group_name, g.subject, g.teacher, g.monthly_fee, g.days, g.time
+       FROM students s LEFT JOIN groups g ON g.id = s.group_id WHERE s.id = ?`
+    ).get(params.studentId);
+    if (!student) throw Object.assign(new Error('الطالب مش موجود'), { status: 404 });
+
+    const att = db.prepare(
+      `SELECT COUNT(*) total,
+              SUM(status='present') present,
+              SUM(status='late') late,
+              SUM(status='absent') absent
+       FROM attendance WHERE student_id = ?`
+    ).get(student.id);
+    const recentAtt = db.prepare(
+      'SELECT date, status FROM attendance WHERE student_id = ? ORDER BY date DESC LIMIT 10'
+    ).all(student.id);
+    const payments = db.prepare(
+      'SELECT month, amount, paid_at, method FROM payments WHERE student_id = ? ORDER BY month DESC'
+    ).all(student.id);
+    const grades = db.prepare(
+      `SELECT e.title, e.date, e.max_score, g.score, ROUND(100.0 * g.score / e.max_score) pct
+       FROM grades g JOIN exams e ON e.id = g.exam_id
+       WHERE g.student_id = ? ORDER BY e.date DESC`
+    ).all(student.id);
+    const avgPct = grades.length
+      ? Math.round(grades.reduce((a, g) => a + g.pct, 0) / grades.length)
+      : null;
+    return { student, attendance: att, recentAtt, payments, grades, avgPct };
+  },
+};
+
+// مطابقة المسارات اللي فيها باراميترز زي /api/exams/5/grades
+function matchRoute(method, pathname) {
+  const direct = routes[`${method} ${pathname}`];
+  if (direct) return { handler: direct, params: {} };
+  for (const key of Object.keys(routes)) {
+    const [m, pattern] = key.split(' ');
+    if (m !== method || !pattern.includes(':')) continue;
+    const pSeg = pattern.split('/');
+    const aSeg = pathname.split('/');
+    if (pSeg.length !== aSeg.length) continue;
+    const params = {};
+    let ok = true;
+    for (let i = 0; i < pSeg.length; i++) {
+      if (pSeg[i].startsWith(':')) params[pSeg[i].slice(1)] = aSeg[i];
+      else if (pSeg[i] !== aSeg[i]) { ok = false; break; }
+    }
+    if (ok) return { handler: routes[key], params };
+  }
+  return null;
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host}`);
+
+  if (url.pathname.startsWith('/api/')) {
+    const matched = matchRoute(req.method, url.pathname);
+    if (!matched) return send(res, 404, { error: 'المسار مش موجود' });
+    try {
+      const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : {};
+      const result = await matched.handler(url.searchParams, body, matched.params);
+      return send(res, 200, result);
+    } catch (e) {
+      return send(res, e.status || 500, { error: e.message });
+    }
+  }
+
+  // ملفات ثابتة
+  let filePath = path.join(PUBLIC_DIR, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname));
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403); return res.end('Forbidden');
+  }
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      // SPA fallback
+      fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, html) => {
+        if (e2) { res.writeHead(404); return res.end('Not found'); }
+        res.writeHead(200, { 'Content-Type': MIME['.html'] });
+        res.end(html);
+      });
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream' });
+    res.end(data);
+  });
+});
+
+server.listen(PORT, () => {
+  console.log(`نظام إدارة السنتر شغال على http://localhost:${PORT}`);
+});
