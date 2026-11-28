@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الإعدادات · منصّتي</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="text-[#eef1ff]">
+<div id="shell" class="flex min-h-screen"></div>
+<script src="app.js"></script>
+<script>
+/* settings.js — إعدادات المنصة: الاسم والوصف */
+'use strict';
+
+(async function () {
+  const app = renderShell('settings');
+  try {
+    const st = await api('/settings');
+
+    app.innerHTML = `
+      <div class="mb-6">
+        <h1 class="text-2xl font-extrabold">الإعدادات</h1>
+        <div class="text-sm text-[#8d94b8] mt-1">غيّر اسم المنصة والوصف اللي بيظهروا في القايمة الجانبية وصفحة الدخول</div>
+      </div>
+      <div class="card p-5 max-w-lg">
+        <h3 class="font-bold text-sm mb-4"><i class="fa-solid fa-pen text-indigo-300 ml-1"></i>هوية المنصة</h3>
+        <form id="settingsForm" class="grid gap-3">
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">اسم المنصة
+            <input name="platform_name" required maxlength="60" value="${esc(st.platform_name || 'منصّتي')}" /></label>
+          <label class="grid gap-1 text-[13px] text-[#8d94b8] font-semibold">الوصف (جملة صغيرة تحت الاسم)
+            <input name="platform_tagline" required maxlength="60" value="${esc(st.platform_tagline || '')}" /></label>
+          <div class="flex gap-2.5 mt-1">
+            <button class="btn" type="submit"><i class="fa-solid fa-floppy-disk ml-1"></i>حفظ</button>
+          </div>
+        </form>
+      </div>`;
+
+    bindForm('settingsForm', async body => {
+      const saved = await api('/settings', { method: 'PUT', body: JSON.stringify(body) });
+      applyBranding(saved);
+      toast('اتحفظت الإعدادات ✅');
+    });
+  } catch (e) {
+    app.innerHTML = `<div class="text-center text-[#f87171] py-10">حصل خطأ: ${esc(e.message)}</div>`;
+  }
+})();
+</script>
+</body>
+</html>
