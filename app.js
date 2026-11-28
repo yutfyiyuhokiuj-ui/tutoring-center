@@ -8,7 +8,7 @@ const NAV = [
   { page: 'attendance', href: 'attendance.html', label: 'الحضور والغياب',     icon: 'fa-clipboard-check' },
   { page: 'fees',       href: 'fees.html',       label: 'المصاريف والتحصيل',  icon: 'fa-money-bill-wave' },
   { page: 'exams',      href: 'exams.html',      label: 'الامتحانات والدرجات', icon: 'fa-award' },
-  { page: 'report',     href: 'report.html',     label: 'تقرير ولي الأمر',    icon: 'fa-file-lines' },
+  { page: 'teachers',   href: 'teachers.html',   label: 'المدرسين',           icon: 'fa-chalkboard-user' },
 ];
 
 function renderShell(activePage) {
