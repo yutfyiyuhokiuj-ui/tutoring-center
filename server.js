@@ -3,6 +3,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const db = require('./db');
 
 const PORT = process.env.PORT || 3000;
@@ -18,9 +19,9 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-function send(res, status, data) {
+function send(res, status, data, headers = {}) {
   const body = JSON.stringify(data);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
   res.end(body);
 }
 
@@ -39,8 +40,62 @@ function readBody(req) {
   });
 }
 
+// ---------- الجلسات وتسجيل الدخول ----------
+const SESSION_DAYS = 7;
+const SESSION_MAX_AGE = SESSION_DAYS * 86400;
+
+function parseCookies(req) {
+  const out = {};
+  for (const part of (req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > -1) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function getSessionUser(req) {
+  const sid = parseCookies(req).sid;
+  if (!sid) return null;
+  return db.prepare(
+    `SELECT u.id, u.username, u.display_name
+     FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token = ? AND s.expires_at > datetime('now')`
+  ).get(sid) || null;
+}
+
+function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  db.prepare("DELETE FROM sessions WHERE expires_at <= datetime('now')").run();
+  db.prepare(
+    "INSERT INTO sessions (token, user_id, expires_at) VALUES (?,?, datetime('now', '+' || ? || ' days'))"
+  ).run(token, userId, SESSION_DAYS);
+  return token;
+}
+
 // ---------- منطق الـ API ----------
 const routes = {
+  'POST /api/auth/login': async (q, body) => {
+    const { username, password } = body || {};
+    if (!username || !password) throw Object.assign(new Error('اكتب اسم المستخدم وكلمة السر'), { status: 400 });
+    const user = db.prepare('SELECT * FROM users WHERE username = ?').get(String(username).trim());
+    const hash = user ? crypto.scryptSync(String(password), user.salt, 64).toString('hex') : null;
+    const ok = user && hash.length === user.pass_hash.length &&
+      crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(user.pass_hash));
+    if (!ok) throw Object.assign(new Error('اسم المستخدم أو كلمة السر غلط'), { status: 401 });
+    const token = createSession(user.id);
+    return { user: { username: user.username, display_name: user.display_name }, token };
+  },
+
+  'POST /api/auth/logout': async (q, body, params, req) => {
+    const sid = parseCookies(req).sid;
+    if (sid) db.prepare('DELETE FROM sessions WHERE token = ?').run(sid);
+    return { ok: true };
+  },
+
+  'GET /api/auth/me': (q, body, params, req) => {
+    return { user: getSessionUser(req) };
+  },
+
   'GET /api/stats': () => {
     const students = db.prepare('SELECT COUNT(*) c FROM students WHERE active = 1').get().c;
     const groups = db.prepare('SELECT COUNT(*) c FROM groups').get().c;
@@ -281,13 +336,32 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) {
     const matched = matchRoute(req.method, url.pathname);
     if (!matched) return send(res, 404, { error: 'المسار مش موجود' });
+    const routeKey = `${req.method} ${url.pathname}`;
+    if (routeKey !== 'POST /api/auth/login' && !getSessionUser(req)) {
+      return send(res, 401, { error: 'محتاج تسجل الدخول الأول' });
+    }
     try {
       const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : {};
-      const result = await matched.handler(url.searchParams, body, matched.params);
-      return send(res, 200, result);
+      const result = await matched.handler(url.searchParams, body, matched.params, req);
+      const headers = {};
+      if (routeKey === 'POST /api/auth/login' && result && result.token) {
+        headers['Set-Cookie'] = `sid=${result.token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${SESSION_MAX_AGE}`;
+        delete result.token;
+      } else if (routeKey === 'POST /api/auth/logout') {
+        headers['Set-Cookie'] = 'sid=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0';
+      }
+      return send(res, 200, result, headers);
     } catch (e) {
       return send(res, e.status || 500, { error: e.message });
     }
+  }
+
+  // صفحات HTML محمية: غير المسجل يتحوّل لصفحة الدخول
+  const isLoginPage = url.pathname === '/login.html';
+  const isHtmlPage = url.pathname === '/' || url.pathname.endsWith('.html');
+  if (isHtmlPage && !isLoginPage && !getSessionUser(req)) {
+    res.writeHead(302, { Location: '/login.html' });
+    return res.end();
   }
 
   // ملفات ثابتة
