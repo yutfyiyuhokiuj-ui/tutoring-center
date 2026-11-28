@@ -20,24 +20,31 @@
   const app = renderShell('students');
   try {
     const groups = await api('/groups');
+    let unpaidOnly = qs().get('unpaid') === '1';
 
     async function load() {
       const search = document.getElementById('search')?.value || '';
       const groupId = document.getElementById('groupFilter')?.value || '';
-      const students = await api(`/students?search=${encodeURIComponent(search)}&group_id=${groupId}`);
+      const students = await api(`/students?search=${encodeURIComponent(search)}&group_id=${groupId}${unpaidOnly ? '&unpaid=1' : ''}`);
 
-      document.getElementById('count').textContent = `${students.length} طالب`;
+      document.getElementById('pageTitle').textContent = unpaidOnly ? 'طلاب لسه مدفعوش' : 'الطلاب';
+      document.getElementById('count').textContent = unpaidOnly
+        ? `${students.length} طالب لسه مدفوعش مصاريف ${thisMonth()}`
+        : `${students.length} طالب`;
+      const chip = document.getElementById('unpaidChip');
+      if (chip) chip.classList.toggle('chip-on', unpaidOnly);
       document.getElementById('tableWrap').innerHTML = students.length ? `
         <table class="w-full text-sm">
           <thead><tr class="text-[#8d94b8] text-xs border-b border-[#2a3153]">
             <th class="text-right py-2">#</th><th class="text-right">الاسم</th><th class="text-right">المجموعة</th>
-            <th class="text-right">المدرسة</th><th class="text-right">التليفون</th><th class="text-right">تليفون ولي الأمر</th>
+            ${unpaidOnly ? '<th class="text-right">المستحق</th>' : ''}<th class="text-right">المدرسة</th><th class="text-right">التليفون</th><th class="text-right">تليفون ولي الأمر</th>
             <th class="text-right">انضم</th></tr></thead>
           <tbody>${students.map(s => `
             <tr class="border-b border-[#2a3153]/50 hover:bg-indigo-500/5">
               <td class="py-2.5 text-[#8d94b8]">${s.id}</td>
               <td class="font-bold">${esc(s.name)}</td>
               <td>${s.group_name ? `<span class="badge blue">${esc(s.group_name)}</span>` : '—'}</td>
+              ${unpaidOnly ? `<td class="text-amber-400 font-semibold">${s.monthly_fee != null ? fmtMoney(s.monthly_fee) : '—'}</td>` : ''}
               <td>${esc(s.school || '—')}</td>
               <td dir="ltr" class="text-[#8d94b8]">${esc(s.phone || '—')}</td>
               <td dir="ltr" class="text-[#8d94b8]">${esc(s.parent_phone || '—')}</td>
@@ -48,13 +55,14 @@
 
     app.innerHTML = `
       <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
-        <div><h1 class="text-2xl font-extrabold">الطلاب</h1><div class="text-sm text-[#8d94b8] mt-1" id="count"></div></div>
+        <div><h1 class="text-2xl font-extrabold" id="pageTitle">الطلاب</h1><div class="text-sm text-[#8d94b8] mt-1" id="count"></div></div>
         <div class="flex gap-2.5 items-center flex-wrap">
           <input id="search" placeholder="ابحث بالاسم أو التليفون…" class="w-64" />
           <select id="groupFilter">
             <option value="">كل المجموعات</option>
             ${groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}
           </select>
+          <button class="chip" id="unpaidChip" type="button"><i class="fa-solid fa-bell ml-1"></i>لسه ما دفعوش</button>
           <button class="btn" id="addBtn"><i class="fa-solid fa-plus ml-1"></i>طالب جديد</button>
         </div>
       </div>
@@ -63,6 +71,7 @@
     let t;
     document.getElementById('search').addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
     document.getElementById('groupFilter').addEventListener('change', load);
+    document.getElementById('unpaidChip').addEventListener('click', () => { unpaidOnly = !unpaidOnly; load(); });
 
     document.getElementById('addBtn').onclick = () => {
       openModal('إضافة طالب جديد', `
